@@ -2,7 +2,7 @@
   "name": "SimpleDo - Todo List",
   "short_name": "SimpleDo",
   "description": "A simple, local-first todo application with offline support and optional server sync",
-  "start_url": "/",
+  "start_url": "/simpleDo/",
   "display": "standalone",
   "background_color": "#667eea",
   "theme_color": "#667eea",
@@ -25,7 +25,7 @@
   "shortcuts": [
     {
       "name": "Add new todo",
-      "url": "/",
+      "url": "/simpleDo/",
       "description": "Quickly add a new todo"
     }
   ]

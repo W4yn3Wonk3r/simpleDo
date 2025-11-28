@@ -1,11 +1,12 @@
 // Service Worker for SimpleDo PWA
 const CACHE_NAME = 'simpledo-v1';
+const BASE_PATH = '/simpleDo/';
 const urlsToCache = [
-  '/',
-  '/index.html',
-  '/style.css',
-  '/app.js',
-  '/manifest.json'
+  BASE_PATH,
+  BASE_PATH + 'index.html',
+  BASE_PATH + 'style.css',
+  BASE_PATH + 'app.js',
+  BASE_PATH + 'manifest.json'
 ];
 
 // Install event - cache resources
