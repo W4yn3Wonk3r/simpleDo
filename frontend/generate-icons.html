@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Icon Generator</title>
+</head>
+<body>
+  <h1>PWA Icon Generator</h1>
+  <p>This will generate icon-192.png and icon-512.png</p>
+  <canvas id="canvas192" width="192" height="192"></canvas>
+  <canvas id="canvas512" width="512" height="512"></canvas>
+  <div>
+    <button onclick="generateIcons()">Generate Icons</button>
+  </div>
+  <div id="downloads"></div>
+
+  <script>
+    function drawIcon(canvas) {
+      const ctx = canvas.getContext('2d');
+      const size = canvas.width;
+
+      // Background
+      ctx.fillStyle = '#667eea';
+      ctx.fillRect(0, 0, size, size);
+
+      // Scale for different sizes
+      const scale = size / 512;
+      ctx.scale(scale, scale);
+
+      // White checkmark and list
+      ctx.strokeStyle = 'white';
+      ctx.fillStyle = 'white';
+      ctx.lineWidth = 24;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Rectangle (list)
+      ctx.strokeRect(96, 128, 320, 320);
+
+      // Top line
+      ctx.beginPath();
+      ctx.moveTo(96, 200);
+      ctx.lineTo(416, 200);
+      ctx.stroke();
+
+      // Checkmark
+      ctx.lineWidth = 40;
+      ctx.beginPath();
+      ctx.moveTo(128, 160);
+      ctx.lineTo(192, 224);
+      ctx.lineTo(384, 96);
+      ctx.stroke();
+    }
+
+    function generateIcons() {
+      const canvas192 = document.getElementById('canvas192');
+      const canvas512 = document.getElementById('canvas512');
+
+      drawIcon(canvas192);
+      drawIcon(canvas512);
+
+      // Create download links
+      const downloads = document.getElementById('downloads');
+      downloads.innerHTML = '<h2>Download Icons:</h2>';
+
+      canvas192.toBlob((blob) => {
+        const url = URL.createObjectURL(blob);
+        downloads.innerHTML += `<a href="${url}" download="icon-192.png">Download icon-192.png</a><br>`;
+      });
+
+      canvas512.toBlob((blob) => {
+        const url = URL.createObjectURL(blob);
+        downloads.innerHTML += `<a href="${url}" download="icon-512.png">Download icon-512.png</a><br>`;
+      });
+    }
+
+    // Auto-generate on load
+    window.addEventListener('load', generateIcons);
+  </script>
+</body>
+</html>

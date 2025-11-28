@@ -1,0 +1,32 @@
+{
+  "name": "SimpleDo - Todo List",
+  "short_name": "SimpleDo",
+  "description": "A simple, local-first todo application with offline support and optional server sync",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#667eea",
+  "theme_color": "#667eea",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["productivity", "utilities"],
+  "shortcuts": [
+    {
+      "name": "Add new todo",
+      "url": "/",
+      "description": "Quickly add a new todo"
+    }
+  ]
+}

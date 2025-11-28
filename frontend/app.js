@@ -2,7 +2,7 @@
 // Configuration
 // ============================================================================
 
-// Automatically detect API URL (works for both localhost and network access)
+const STORAGE_KEY = 'simpledo-todos';
 const API_BASE_URL = `${window.location.protocol}//${window.location.hostname}:${window.location.port || 3000}/api`;
 
 // ============================================================================
@@ -12,6 +12,7 @@ const API_BASE_URL = `${window.location.protocol}//${window.location.hostname}:$
 let todos = [];
 let isOnline = false;
 let currentEditingId = null;
+let syncInProgress = false;
 
 // ============================================================================
 // DOM Elements
@@ -30,6 +31,49 @@ const elements = {
 };
 
 // ============================================================================
+// LocalStorage Functions
+// ============================================================================
+
+/**
+ * Load todos from LocalStorage
+ */
+function loadFromLocalStorage() {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      const data = JSON.parse(stored);
+      return data.todos || [];
+    }
+  } catch (error) {
+    console.error('Error loading from LocalStorage:', error);
+  }
+  return [];
+}
+
+/**
+ * Save todos to LocalStorage
+ */
+function saveToLocalStorage(todosToSave) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ todos: todosToSave }));
+  } catch (error) {
+    console.error('Error saving to LocalStorage:', error);
+  }
+}
+
+/**
+ * Generate a unique ID for new todos
+ * Uses crypto.randomUUID() if available, otherwise falls back to timestamp+random
+ */
+function generateId() {
+  if (crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  // Fallback for older browsers: timestamp + random
+  return Date.now().toString(36) + Math.random().toString(36).substr(2);
+}
+
+// ============================================================================
 // API Functions
 // ============================================================================
 
@@ -38,7 +82,10 @@ const elements = {
  */
 async function checkHealth() {
   try {
-    const response = await fetch(`${API_BASE_URL}/health`);
+    const response = await fetch(`${API_BASE_URL}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(3000)
+    });
     if (response.ok) {
       updateConnectionStatus(true);
       return true;
@@ -54,44 +101,145 @@ async function checkHealth() {
 /**
  * Fetch all todos from API
  */
-async function fetchTodos() {
+async function fetchTodosFromAPI() {
   try {
-    const response = await fetch(`${API_BASE_URL}/todos`);
+    const response = await fetch(`${API_BASE_URL}/todos`, {
+      signal: AbortSignal.timeout(5000)
+    });
     if (!response.ok) {
       throw new Error('Failed to fetch todos');
     }
     const data = await response.json();
-    todos = data.todos || [];
-    renderTodos();
-    hideError();
+    return data.todos || [];
   } catch (error) {
-    console.error('Error fetching todos:', error);
-    showError('Failed to load todos. Check your connection.');
+    console.error('Error fetching todos from API:', error);
+    return null;
   }
 }
 
 /**
- * Create a new todo
+ * Sync todos with server
+ */
+async function syncWithServer() {
+  if (syncInProgress || !isOnline) return;
+
+  syncInProgress = true;
+  try {
+    const serverTodos = await fetchTodosFromAPI();
+    if (serverTodos === null) {
+      syncInProgress = false;
+      return;
+    }
+
+    // Merge local and server todos with conflict resolution
+    const localTodos = loadFromLocalStorage();
+    const merged = mergeTodos(localTodos, serverTodos);
+
+    // Update server with merged todos if needed
+    await pushTodosToServer(merged);
+
+    // Update local state and storage
+    todos = merged;
+    saveToLocalStorage(todos);
+    renderTodos();
+  } catch (error) {
+    console.error('Error syncing with server:', error);
+  } finally {
+    syncInProgress = false;
+  }
+}
+
+/**
+ * Merge local and server todos (conflict resolution by timestamp)
+ */
+function mergeTodos(localTodos, serverTodos) {
+  const todoMap = new Map();
+
+  // Add all server todos
+  serverTodos.forEach(todo => {
+    todoMap.set(todo.id, todo);
+  });
+
+  // Merge with local todos (newer wins)
+  localTodos.forEach(localTodo => {
+    const serverTodo = todoMap.get(localTodo.id);
+    if (!serverTodo) {
+      // Local-only todo
+      todoMap.set(localTodo.id, localTodo);
+    } else {
+      // Compare timestamps - newer wins
+      const localTime = new Date(localTodo.created_at).getTime();
+      const serverTime = new Date(serverTodo.created_at).getTime();
+      if (localTime > serverTime) {
+        todoMap.set(localTodo.id, localTodo);
+      }
+    }
+  });
+
+  return Array.from(todoMap.values());
+}
+
+/**
+ * Push todos to server
+ */
+async function pushTodosToServer(todosToSync) {
+  try {
+    const serverTodos = await fetchTodosFromAPI();
+    if (serverTodos === null) return;
+
+    // Find todos that need to be created on server
+    const serverIds = new Set(serverTodos.map(t => t.id));
+    const newTodos = todosToSync.filter(t => !serverIds.has(t.id));
+
+    // Create new todos on server
+    for (const todo of newTodos) {
+      await fetch(`${API_BASE_URL}/todos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(todo),
+        signal: AbortSignal.timeout(5000)
+      });
+    }
+  } catch (error) {
+    console.error('Error pushing to server:', error);
+  }
+}
+
+// ============================================================================
+// Todo CRUD Operations (LocalStorage first)
+// ============================================================================
+
+/**
+ * Create a new todo (LocalStorage first, then sync)
  */
 async function createTodo(title) {
   try {
-    const response = await fetch(`${API_BASE_URL}/todos`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ title })
-    });
+    const newTodo = {
+      id: generateId(),
+      title: title.trim(),
+      created_at: new Date().toISOString()
+    };
 
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to create todo');
-    }
-
-    const newTodo = await response.json();
+    // Add to local state
     todos.push(newTodo);
+    saveToLocalStorage(todos);
     renderTodos();
     hideError();
+
+    // Try to sync with server in background
+    if (isOnline) {
+      try {
+        await fetch(`${API_BASE_URL}/todos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newTodo),
+          signal: AbortSignal.timeout(5000)
+        });
+      } catch (error) {
+        console.log('Server sync failed, todo saved locally:', error);
+      }
+    }
+
     return newTodo;
   } catch (error) {
     console.error('Error creating todo:', error);
@@ -101,31 +249,36 @@ async function createTodo(title) {
 }
 
 /**
- * Update a todo
+ * Update a todo (LocalStorage first, then sync)
  */
 async function updateTodo(id, title) {
   try {
-    const response = await fetch(`${API_BASE_URL}/todos/${id}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ title })
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to update todo');
-    }
-
-    const updatedTodo = await response.json();
     const index = todos.findIndex(t => t.id === id);
-    if (index !== -1) {
-      todos[index] = updatedTodo;
+    if (index === -1) {
+      throw new Error('Todo not found');
     }
+
+    // Update locally
+    todos[index].title = title.trim();
+    saveToLocalStorage(todos);
     renderTodos();
     hideError();
-    return updatedTodo;
+
+    // Try to sync with server in background
+    if (isOnline) {
+      try {
+        await fetch(`${API_BASE_URL}/todos/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: title.trim() }),
+          signal: AbortSignal.timeout(5000)
+        });
+      } catch (error) {
+        console.log('Server sync failed, todo updated locally:', error);
+      }
+    }
+
+    return todos[index];
   } catch (error) {
     console.error('Error updating todo:', error);
     showError(error.message);
@@ -134,22 +287,27 @@ async function updateTodo(id, title) {
 }
 
 /**
- * Delete a todo
+ * Delete a todo (LocalStorage first, then sync)
  */
 async function deleteTodo(id) {
   try {
-    const response = await fetch(`${API_BASE_URL}/todos/${id}`, {
-      method: 'DELETE'
-    });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || 'Failed to delete todo');
-    }
-
+    // Delete locally
     todos = todos.filter(t => t.id !== id);
+    saveToLocalStorage(todos);
     renderTodos();
     hideError();
+
+    // Try to sync with server in background
+    if (isOnline) {
+      try {
+        await fetch(`${API_BASE_URL}/todos/${id}`, {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(5000)
+        });
+      } catch (error) {
+        console.log('Server sync failed, todo deleted locally:', error);
+      }
+    }
   } catch (error) {
     console.error('Error deleting todo:', error);
     showError(error.message);
@@ -169,13 +327,11 @@ function updateConnectionStatus(online) {
 
   if (online) {
     elements.statusIndicator.className = 'status-indicator online';
-    elements.statusText.textContent = 'Connected';
+    elements.statusText.textContent = 'Synced';
   } else {
     elements.statusIndicator.className = 'status-indicator offline';
     elements.statusText.textContent = 'Offline';
   }
-
-  elements.addBtn.disabled = !online;
 }
 
 /**
@@ -280,11 +436,6 @@ function escapeHtml(text) {
  * Start editing a todo
  */
 function startEditing(id) {
-  if (!isOnline) {
-    showError('Cannot edit while offline');
-    return;
-  }
-
   // Cancel any existing edit
   if (currentEditingId) {
     cancelEdit(currentEditingId);
@@ -340,11 +491,6 @@ function cancelEdit(id) {
  * Handle todo deletion
  */
 async function handleDelete(id) {
-  if (!isOnline) {
-    showError('Cannot delete while offline');
-    return;
-  }
-
   if (confirm('Delete this todo?')) {
     try {
       await deleteTodo(id);
@@ -365,11 +511,6 @@ async function handleAddTodo() {
     return;
   }
 
-  if (!isOnline) {
-    showError('Cannot add todos while offline');
-    return;
-  }
-
   try {
     elements.addBtn.disabled = true;
     await createTodo(title);
@@ -378,7 +519,7 @@ async function handleAddTodo() {
   } catch (error) {
     // Error already handled in createTodo
   } finally {
-    elements.addBtn.disabled = !isOnline;
+    elements.addBtn.disabled = false;
   }
 }
 
@@ -424,17 +565,28 @@ document.addEventListener('keydown', (e) => {
  * Initialize the application
  */
 async function init() {
-  console.log('Initializing Todo App...');
+  console.log('Initializing SimpleDo App...');
   console.log('API Base URL:', API_BASE_URL);
 
-  // Check health and load todos
+  // Load from LocalStorage first (instant)
+  todos = loadFromLocalStorage();
+  renderTodos();
+  elements.loadingState.classList.add('hidden');
+
+  // Check server health in background
   const healthy = await checkHealth();
 
   if (healthy) {
-    await fetchTodos();
-  } else {
-    elements.loadingState.classList.add('hidden');
-    showError('Cannot connect to server. Make sure the backend is running.');
+    // Sync with server in background
+    syncWithServer();
+
+    // Set up periodic sync (every 30 seconds)
+    setInterval(async () => {
+      await checkHealth();
+      if (isOnline) {
+        syncWithServer();
+      }
+    }, 30000);
   }
 
   // Set up periodic health check (every 10 seconds)
